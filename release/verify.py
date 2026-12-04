@@ -149,15 +149,16 @@ def generation(bundle, key, expected_model):
         except ValueError:
             ok = False
         require(record["status"] == ("passed" if ok else "failed"), "逐題結果與原始答案重算不符")
-        if native:
-            require(record["passed"] is ok, "原生逐題通過旗標與重算不符")
+        if native or "passed" in record:
+            require(record["passed"] is ok, "逐題通過旗標與重算不符")
         passed_count += ok
-    if native:
+    if native or "status" in summary:
         require(summary["status"] == ("passed" if passed_count == len(trials) else "failed"),
-                "原生摘要判決與逐題結果不符")
+                "摘要判決與逐題結果不符")
     require(summary["passed"] == passed_count and summary["errors"] == 0
             and summary["failed"] == len(trials) - passed_count,
             "摘要與逐題結果不符")
+    require(passed_count == len(tasks), f"冒煙題未通過：{passed_count}/{len(tasks)}")
     return f"{passed_count}/{len(trials)} 題獨立重算通過；run_id={start['run_id']}"
 
 

@@ -56,6 +56,24 @@ class EvidenceTests(unittest.TestCase):
         self.add_file("base_inference", rows, jsonl=True)
         with self.assertRaisesRegex(ValueError, "重算不符"):
             generation(self.bundle, "base_inference", BASE_MODEL)
+        rows[1]["status"] = "failed"
+        rows[2].update(passed=0, failed=1)
+        self.add_file("base_inference", rows, jsonl=True)
+        with self.assertRaisesRegex(ValueError, "冒煙題未通過：0/1"):
+            generation(self.bundle, "base_inference", BASE_MODEL)
+        rows[1].update(content='{"value":0,"expected":0}', status="passed")
+        rows[2].update(passed=1, failed=0)
+        self.add_file("base_inference", rows, jsonl=True)
+        self.assertIn("1/1", generation(self.bundle, "base_inference", BASE_MODEL))
+        rows[1]["passed"] = False
+        self.add_file("base_inference", rows, jsonl=True)
+        with self.assertRaisesRegex(ValueError, "通過旗標與重算不符"):
+            generation(self.bundle, "base_inference", BASE_MODEL)
+        rows[1]["passed"] = True
+        rows[2]["status"] = "failed"
+        self.add_file("base_inference", rows, jsonl=True)
+        with self.assertRaisesRegex(ValueError, "摘要判決與逐題結果不符"):
+            generation(self.bundle, "base_inference", BASE_MODEL)
 
     def test_outside_paths_rejected(self):
         self.manifest["artifacts"]["file"] = {"path": "../outside", "sha256": ""}
