@@ -1,6 +1,8 @@
 """Read-only evidence review for Testmodel 1.0. See release/README.md."""
 import argparse
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
+from fractions import Fraction
 import hashlib
 import json
 import math
@@ -12,6 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "eval"))
 sys.path.insert(0, str(ROOT / "training"))
 from run import passes
+from tinker_smoke import API_URL as TINKER_URL, MODEL as TINKER_MODEL, PROTOCOL as TINKER_PROTOCOL, RENDERER
 from check_adapter import inspect_export
 
 BASE_MODEL = "zai-org/GLM-5.3"
@@ -59,6 +62,42 @@ def positive(value):
     return type(value) in (float, int) and math.isfinite(value) and value > 0
 
 
+def native_sampler(start, row):
+    require(start["endpoint"] == TINKER_URL and start["model"] == TINKER_MODEL, "Tinker 端點或型號不符")
+    require(row["record"] == "sampler" and row["base_model"] in (BASE_MODEL, TINKER_MODEL)
+            and row["model_path"] is None and row["renderer"] == RENDERER, "伺服端採樣模型／設定不符")
+    require(all(isinstance(row[k], str) and row[k].strip()
+                for k in ("sampler_id", "tinker_version", "cookbook_version")), "缺少原生採樣器或 SDK 識別")
+    require(all(type(start[k]) is int and start[k] > 0 for k in
+                ("planned", "max_input_tokens", "max_tokens", "max_calls"))
+            and start["planned"] <= start["max_calls"], "採樣批次上限不符")
+    try:
+        prices = [Decimal(start[k]) for k in ("input_usd_per_million", "output_usd_per_million", "budget_usd")]
+        require(all(p.is_finite() and p > 0 and p <= 1_000_000 and p.as_tuple().exponent >= -12
+                    for p in prices), "採樣價格或上限無效")
+        in_price, out_price, cap = map(Fraction, prices)
+    except InvalidOperation as error:
+        raise ValueError("採樣價格格式錯誤") from error
+    upper = start["planned"] * (start["max_input_tokens"] * in_price + start["max_tokens"] * out_price)
+    require(upper <= cap * 1_000_000, "原生採樣紀錄的最壞估價超額")
+    return row["sampler_id"]
+
+
+def native_sequence(record, start, sampler_id):
+    require(record["model"] == TINKER_MODEL and record["sampler_id"] == sampler_id, "逐題來源與採樣器不符")
+    require(record["complete"] is True and record["parse_termination"] in ("stop_sequence", "eos")
+            and record["stop_reason"] == "stop", "原生回應截斷或未能解析完整答案")
+    require(not ({"response_id", "response_model", "http_status", "usage", "actual_usd", "vendor_charge_usd"}
+                 & record.keys()), "原生採樣含未由 SDK 提供的 HTTP 或計費欄位")
+    require(type(record["input_tokens"]) is int and 0 < record["input_tokens"] <= start["max_input_tokens"]
+            and type(record["output_tokens"]) is int and 0 < record["output_tokens"] <= start["max_tokens"],
+            "原生輸入／輸出 token 缺失或超額")
+    require(all(re.fullmatch(r"[0-9a-f]{64}", record[k]) for k in ("input_ids_sha256", "output_ids_sha256")),
+            "原生 token 向量雜湊無效")
+    require(isinstance(record["sequence_id"], str) and record["sequence_id"].strip(), "缺少原生 sequence_id")
+    return record["sequence_id"]
+
+
 def generation(bundle, key, expected_model):
     allowed_ids = {expected_model}
     if expected_model == BASE_MODEL:
@@ -71,25 +110,40 @@ def generation(bundle, key, expected_model):
     require(start["model"] in allowed_ids, "請求的模型 ID 不符")
     require(len({row["run_id"] for row in rows}) == 1, "一次紀錄混入多組 run_id")
     require(start["tasks_sha256"] == bundle.used["smoke_tasks"]["sha256"], "題集雜湊不符")
+    native = "protocol" in start
+    if native:
+        require(start["protocol"] == TINKER_PROTOCOL and key == "base_inference" and expected_model == BASE_MODEL,
+                "原生 Tinker 僅適用於基礎模型實際推理")
+        require(len(trials) >= 2, "缺少原生採樣器或題目紀錄")
+        sampler_id = native_sampler(start, trials.pop(0))
     require(len(trials) == len(tasks) == start["planned"] == summary["total"], "題數不一致")
     require(len({t["id"] for t in tasks}) == len(tasks), "題目 ID 重複")
     passed_count = 0
     request_ids = set()
     for record, task in zip(trials, tasks, strict=True):
         require(record["record"] == "task" and record["id"] == task["id"], "題目識別不符")
-        require(record["model"] == start["model"] and record["response_model"] in allowed_ids,
-                "缺少指定模型的回應識別")
-        require(record["response_id"] and record["response_id"] not in request_ids, "缺失或重複回應 ID")
-        request_ids.add(record["response_id"])
-        require(record["http_status"] == 200 and positive(record["usage"]["total_tokens"]),
-                "缺少成功請求或用量")
+        if native:
+            identifier = native_sequence(record, start, sampler_id)
+        else:
+            require(record["model"] == start["model"] and record["response_model"] in allowed_ids,
+                    "缺少指定模型的回應識別")
+            identifier = record["response_id"]
+            require(record["http_status"] == 200 and positive(record["usage"]["total_tokens"]),
+                    "缺少成功請求或用量")
+        require(identifier and identifier not in request_ids, "缺失或重複回應 ID")
+        request_ids.add(identifier)
         require(isinstance(record["content"], str) and record["content"].strip(), "缺少原始模型輸出")
         try:
             ok = passes(task["answer_kind"], json.loads(record["content"]))
         except ValueError:
             ok = False
         require(record["status"] == ("passed" if ok else "failed"), "逐題結果與原始答案重算不符")
+        if native:
+            require(record["passed"] is ok, "原生逐題通過旗標與重算不符")
         passed_count += ok
+    if native:
+        require(summary["status"] == ("passed" if passed_count == len(trials) else "failed"),
+                "原生摘要判決與逐題結果不符")
     require(summary["passed"] == passed_count and summary["errors"] == 0
             and summary["failed"] == len(trials) - passed_count,
             "摘要與逐題結果不符")

@@ -17,8 +17,11 @@ Open `http://127.0.0.1:8765/` on the same machine. The default ledger stops disp
 ```sh
 bash ci/offline-checks.sh
 python3 training/train_lora.py --check-data
+python3 eval/tinker_smoke.py
 python3 learning/update.py --help
 python3 release/verify.py --help
 ```
 
 The CI workflow runs offline tests on push and pull request to `main-mian`. Mock service responses and known reference solutions test the tooling. Actual model releases require independent inference, adapter and agent evidence.
+
+The Tinker smoke command defaults to an offline plan. For real base-model sampling, use its `--help` to configure an explicit dispatch, token limits, current rates, a per-batch USD ceiling and a new private evidence file. Reconcile estimated usage against provider billing.
