@@ -8,6 +8,7 @@ import json
 import math
 from pathlib import Path
 import re
+import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -201,6 +202,10 @@ def adapter(bundle):
     metadata = {"files": {}}
     inspect_export(weights.parent, BASE_MODEL, metadata)
     job = bundle.json("training_receipt")
+    revision = job["base_revision"]
+    declared = metadata["declared_revision"]
+    require(isinstance(revision, str) and revision.strip(), "訓練收據缺少底座修訂版")
+    require(declared is None or declared == revision, "權重設定與訓練的底座修訂版不符")
     require(job["adapter_sha256"] == bundle.used["adapter_weights"]["sha256"], "作業與匯出權重雜湊不符")
     return f"配對 {metadata['paired_lora_modules']} 個 LoRA 層；已核對逐檔 SHA-256"
 
@@ -221,36 +226,78 @@ def reload_model(bundle):
     return generation(bundle, "reload_inference", model)
 
 
+def changed_text_files(patch):
+    # --numstat parses Git's patch grammar and disables application of the patch.
+    stats = subprocess.run(["git", "apply", "--numstat", "-z"], input=patch.read_bytes(),
+                           cwd=patch.anchor, capture_output=True)
+    require(stats.returncode == 0, "跨檔補丁無法解析")
+    files = set()
+    for entry in stats.stdout.split(b"\0"):
+        if entry:
+            added, removed, path = entry.split(b"\t", 2)
+            if added.isdigit() and removed.isdigit() and int(added) + int(removed) > 0:
+                files.add(path)
+    return files
+
+
+def passing_test_log(log):
+    # Match runner summaries, including pytest -q and output with ANSI colors.
+    log = re.sub(r"\x1b\[[0-9;]*m", "", log)
+    if re.search(r"^\s*FAILED(?:\s|$)|\b[1-9]\d* (?:failed|errors?)\b", log, re.M | re.I):
+        return False
+    for run in re.finditer(r"^Ran ([1-9]\d*) tests?\b[^\n]*\n\s*OK(?: *\(([^\n]*)\))?\s*$", log, re.M):
+        not_passed = re.findall(r"(?:skipped|expected failures)=(\d+)", run[2] or "")
+        if int(run[1]) > sum(map(int, not_passed)):
+            return True
+    return bool(re.search(r"^[=\s]*(?:\d+ [a-z]+, )*[1-9]\d* passed\b"
+                          r"(?:, \d+ [a-z]+)*(?: in [\d.]+s(?: \([^)]+\))?)?[=\s]*$", log, re.M))
+
+
+def trial_reward(trial):
+    score = trial["verifier_result"]["rewards"]["reward"]
+    require(type(score) in (int, float) and score in (0, 1), "任務 reward 應為 0 或 1")
+    return score
+
+
+def task_checksum(trial):
+    digest = trial.get("task_checksum")
+    require(isinstance(digest, str) and re.fullmatch(r"[0-9a-fA-F]{64}", digest),
+            "缺少有效的 Harbor 任務 SHA-256")
+    return digest.lower()
+
+
 def agent_patch(bundle):
     trial = bundle.json("agent_trial")
     model = bundle.json("reload_receipt")["served_model"]
     require(trial["task_name"] != "composer/zero-port", "公開冒煙題不可當作未見任務")
     require(trial["agent_info"]["name"] == "openhands-sdk", "非目標代理執行結果")
-    require(trial["exception_info"] is None and trial["reward_valid"]
-            and trial["verifier_result"]["rewards"]["reward"] == 1, "驗收執行未成功")
+    require(trial["exception_info"] is None and trial["reward_valid"] is True
+            and trial_reward(trial) == 1, "驗收執行未成功")
+    task_checksum(trial)
     require(positive(trial["agent_result"]["n_output_tokens"]), "缺少真實代理用量")
-    diff = bundle.file("agent_patch").read_text()
-    files = set(re.findall(r"^diff --git a/(.+?) b/.+$", diff, re.M))
-    require(len(files) >= 2 and re.search(r"^@@ ", diff, re.M), "缺少跨檔補丁")
+    files = changed_text_files(bundle.file("agent_patch"))
+    require(len(files) >= 2, "缺少跨檔補丁")
     trace = bundle.file("agent_trajectory").read_text()
     trajectory = json.loads(trace)
     require(model in trace and any(s.get("tool_calls") for s in trajectory["steps"]
                                    if s.get("source") == "agent"), "軌跡缺少模型與工具呼叫")
     log = bundle.file("agent_tests").read_text()
-    require(re.search(r"(Ran [1-9]\d* tests?\b[\s\S]+\bOK\b|\b[1-9]\d* passed\b)", log),
-            "缺少通過非零個測試的原始紀錄")
+    require(passing_test_log(log), "缺少通過非零個測試的原始紀錄，或有失敗")
     return f"trial={trial['trial_name']}，補丁涉及 {len(files)} 個檔案"
 
 
 def comparison(bundle):
     rows = bundle.rows("cursor_trials")
     own = bundle.json("agent_trial")
-    matches = [row for row in rows if row.get("task_checksum") == own["task_checksum"]
-               and row.get("agent_info", {}).get("name", "").lower().startswith("cursor")]
-    require(matches and own["task_checksum"], "沒有相同題目版本的 Cursor 原始 trial")
-    require(all(r["exception_info"] is None and r["reward_valid"] and positive(r["agent_result"]["n_output_tokens"])
-                and type(r["verifier_result"]["rewards"]["reward"]) in (float, int) for r in matches),
-            "Cursor 結果缺少實際用量或測試分數")
+    digest = task_checksum(own)
+    trial_reward(own)
+    matches = [row for row in rows if row.get("agent_info", {}).get("name", "").lower().startswith("cursor")
+               and task_checksum(row) == digest]
+    require(matches, "沒有相同題目版本的 Cursor 原始 trial")
+    for row in matches:
+        require(row["exception_info"] is None and row["reward_valid"] is True
+                and positive(row["agent_result"]["n_output_tokens"]), "Cursor 結果缺少有效測試或實際用量")
+        trial_reward(row)
     return f"{len(matches)} 筆同題 Cursor 紀錄；單次對照不能推論整體領先"
 
 

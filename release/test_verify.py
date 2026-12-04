@@ -1,10 +1,11 @@
 """Regression tests for the negative paths and trust boundary of release review."""
 import hashlib
+from importlib.util import find_spec
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from verify import Bundle, BASE_MODEL, TARGET, agent_patch, generation, review
+from verify import BASE_MODEL, TARGET, Bundle, adapter, agent_patch, comparison, generation, review
 
 
 class EvidenceTests(unittest.TestCase):
@@ -79,6 +80,105 @@ class EvidenceTests(unittest.TestCase):
         self.manifest["artifacts"]["file"] = {"path": "../outside", "sha256": ""}
         with self.assertRaisesRegex(ValueError, "超出"):
             self.bundle.file("file")
+
+    def test_agent_requires_two_changed_text_files_and_clean_test_log(self):
+        trial = {"task_name": "private-case", "task_checksum": "a" * 64,
+                 "agent_info": {"name": "openhands-sdk"}, "trial_name": "test-trial",
+                 "agent_result": {"n_output_tokens": 12}, "reward_valid": True,
+                 "exception_info": None, "verifier_result": {"rewards": {"reward": 1}}}
+        self.add_file("agent_trial", trial)
+        self.add_file("reload_receipt", {"served_model": "testmodel-1.0"})
+        self.add_file("agent_trajectory", {"model": "testmodel-1.0",
+                                          "steps": [{"source": "agent", "tool_calls": ["test"]}]})
+
+        def raw(key, text):
+            path = self.root / key
+            path.write_text(text)
+            self.manifest["artifacts"][key] = {"path": key, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+
+        def change(path):
+            return (f"diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n"
+                    "@@ -1 +1 @@\n-before\n+after\n")
+
+        good = change("a.py") + change("b.py")
+        raw("agent_patch", good)
+        for log in ("Ran 2 tests in 0.01s\n\nOK\n", "Ran 2 tests in 0.01s\n\nOK (skipped=1)\n",
+                    "=== 2 passed in 0.01s ===\n",
+                    "2 passed, 1 warning in 0.02s\n"):
+            with self.subTest(valid_log=log):
+                raw("agent_tests", log)
+                self.assertIn("2 個檔案", agent_patch(self.bundle))
+        for log in ("1 failed, 1 passed in 0.30s\n", "1 passed, 1 error in 0.30s\n",
+                    "Ran 2 tests in 0.01s\n\nFAILED (failures=1)\n",
+                    "Ran 2 tests in 0.01s\n\nOK (skipped=2)\n", "0 passed in 0.01s\n"):
+            with self.subTest(invalid_log=log):
+                raw("agent_tests", log)
+                with self.assertRaisesRegex(ValueError, "測試"):
+                    agent_patch(self.bundle)
+        raw("agent_tests", "2 passed in 0.01s\n")
+        for bad in (change("a.py") + "diff --git a/b.py b/b.py\n",
+                    change("a.py") + "diff --git a/b.py b/b.py\nold mode 100644\nnew mode 100755\n",
+                    change("a.py") + change("a.py")):
+            with self.subTest(invalid_patch=bad):
+                raw("agent_patch", bad)
+                with self.assertRaisesRegex(ValueError, "跨檔補丁"):
+                    agent_patch(self.bundle)
+
+    def test_cursor_comparison_checks_checksum_and_binary_reward(self):
+        digest = "ab" * 32
+        own = {"task_checksum": digest, "verifier_result": {"rewards": {"reward": 1}}}
+        cursor = {"task_checksum": digest.upper(), "agent_info": {"name": "cursor-cli"},
+                  "exception_info": None, "reward_valid": True, "agent_result": {"n_output_tokens": 10}}
+        self.add_file("agent_trial", own)
+        for score in (0, 1.0, True, float("nan"), float("inf"), -1, 2, 0.5):
+            with self.subTest(score=score):
+                row = dict(cursor, verifier_result={"rewards": {"reward": score}})
+                self.add_file("cursor_trials", [row], jsonl=True)
+                if type(score) in (int, float) and score in (0, 1):
+                    self.assertIn("1 筆同題", comparison(self.bundle))
+                else:
+                    with self.assertRaisesRegex(ValueError, "reward"):
+                        comparison(self.bundle)
+        valid = dict(cursor, verifier_result={"rewards": {"reward": 1}})
+        for own_digest, cursor_digest in (("fixture", "fixture"), (digest, "invalid"), (digest, "1" * 64)):
+            with self.subTest(own=own_digest, cursor=cursor_digest):
+                self.add_file("agent_trial", dict(own, task_checksum=own_digest))
+                self.add_file("cursor_trials", [dict(valid, task_checksum=cursor_digest)], jsonl=True)
+                with self.assertRaises(ValueError):
+                    comparison(self.bundle)
+
+
+    @unittest.skipUnless(find_spec("safetensors") and find_spec("numpy"), "optional adapter SDKs")
+    def test_adapter_targets_and_explicit_revision_must_match(self):
+        from safetensors.numpy import save_file
+        import numpy
+
+        module = "base_model.model.model.layers.0.self_attn.q_proj"
+        weights = self.root / "adapter_model.safetensors"
+        save_file({module + ".lora_A.weight": numpy.ones((1, 2), dtype="float32"),
+                   module + ".lora_B.weight": numpy.ones((2, 1), dtype="float32")}, weights)
+        digest = hashlib.sha256(weights.read_bytes()).hexdigest()
+        self.manifest["artifacts"]["adapter_weights"] = {"path": weights.name, "sha256": digest}
+        self.add_file("training_receipt", {"adapter_sha256": digest, "base_revision": "a" * 40})
+        metadata = {"base_model_name_or_path": BASE_MODEL, "r": 1, "lora_alpha": 2,
+                    "revision": "a" * 40, "target_modules": ["q_proj"]}
+
+        def check():
+            config = self.root / "adapter_config.json"
+            config.write_text(json.dumps(metadata))
+            self.manifest["artifacts"]["adapter_config"] = {
+                "path": config.name, "sha256": hashlib.sha256(config.read_bytes()).hexdigest()}
+            return adapter(self.bundle)
+
+        self.assertIn("1 個 LoRA", check())
+        metadata["revision"] = "b" * 40
+        with self.assertRaisesRegex(ValueError, "底座修訂版不符"):
+            check()
+        del metadata["revision"]
+        self.assertIn("1 個 LoRA", check())
+        metadata["target_modules"] = ["v_proj"]
+        with self.assertRaisesRegex(ValueError, "absent from target_modules"):
+            check()
 
 
 if __name__ == "__main__":

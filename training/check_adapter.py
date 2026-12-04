@@ -59,6 +59,14 @@ def inspect_export(folder, expected_base, report):
         b_modules = {k.removesuffix(".lora_B.weight") for k in keys if k.endswith(".lora_B.weight")}
         if not a_modules or a_modules != b_modules:
             raise ValueError("Expected matched LoRA A and B weight tensors")
+        targets = config.get("target_modules")
+        if isinstance(targets, list) and targets:
+            if not all(isinstance(target, str) and target.strip() for target in targets):
+                raise ValueError("Invalid target_modules list")
+            for name in a_modules:
+                module = name.removeprefix("base_model.model.")
+                if not any(module == target or module.endswith("." + target) for target in targets):
+                    raise ValueError(f"LoRA tensor module is absent from target_modules: {name}")
         for name in sorted(a_modules):
             a = weights.get_slice(name + ".lora_A.weight")
             b = weights.get_slice(name + ".lora_B.weight")
