@@ -1,0 +1,15 @@
+schema_version = "1.1"
+[task]
+name = "composer/zero-port"
+description = "Preserve an explicit port of zero through configuration and command construction."
+authors = []
+keywords = ["python", "configuration"]
+[agent]
+timeout_sec = 300
+[verifier]
+timeout_sec = 30
+[environment]
+workdir = "/app"
+cpus = 1
+memory_mb = 512
+storage_mb = 1024

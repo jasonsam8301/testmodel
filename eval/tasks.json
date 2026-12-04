@@ -1,0 +1,5 @@
+[
+  {"id":"python-slice","task":"Python 的 head(xs, n) 使用 return xs[:n]。需求規定 n 小於等於零時傳回空清單。請回傳一個舊版會失敗的測試，JSON 欄位為 xs、n、expected。","answer_kind":"slice"},
+  {"id":"ts-fallback","task":"TypeScript 的 port(value: number | null) 使用 return value || 8080。規格要求只有 null 才使用 8080，0 也是合法值。回傳可重現問題的測試，JSON 欄位為 value、expected。","answer_kind":"port"},
+  {"id":"python-range","task":"Python 的 inclusive(a,b) 使用 list(range(a,b))。需求要求當 a <= b 時包含兩端。請給一組長度至多 5 的非空反例，JSON 欄位為 a、b、expected。","answer_kind":"range"}
+]

@@ -1,0 +1,19 @@
+{
+  "schema_version": 2,
+  "n_concurrent_trials": 1,
+  "n_samples": 1,
+  "retry": {"max_retries": 0},
+  "agents": [{
+    "name": "openhands-sdk",
+    "model_api_key_name": "LLM_API_KEY",
+    "model_api_format": "openai_chat_completions",
+    "kwargs": {
+      "version": "1.66.0",
+      "max_iterations": 20,
+      "load_skills": false
+    }
+  }],
+  "tasks": [{"path": "eval/tasks/zero-port"}],
+  "environment": {"type": "docker", "delete": true},
+  "artifacts": ["/app/config.py", "/app/launch.py"]
+}

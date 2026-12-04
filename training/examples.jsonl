@@ -1,0 +1,3 @@
+{"messages":[{"role":"user","content":"只回傳 Python 函式。實作 total_positive(values)，只加總大於零的數。"},{"role":"assistant","content":"def total_positive(values):\n    return sum(value for value in values if value > 0)"}]}
+{"messages":[{"role":"user","content":"請只提供最小的 Python 函式。first_present(values) 應傳回首個非 None 的值，保留 0 與空字串，找不到時傳回 None。"},{"role":"assistant","content":"def first_present(values):\n    return next((value for value in values if value is not None), None)"}]}
+{"messages":[{"role":"user","content":"實作 unique_ordered(items)，輸入為字串清單。保留首次出現的順序，去除重複值。只輸出 Python 函式。"},{"role":"assistant","content":"def unique_ordered(items):\n    return list(dict.fromkeys(items))"}]}

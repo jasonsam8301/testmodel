@@ -1,0 +1,28 @@
+# Local credentials, model data and generated state
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.safetensors
+*.gguf
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+/runs/
+/data/
+/weights/
+/state/
+/corpus/
+/.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+# Private deliverables stay on this machine.
+/docs/
+/evidence/
+/private/
+/reports/
+/exports/

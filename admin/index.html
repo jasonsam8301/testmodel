@@ -1,0 +1,392 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Testmodel 1.0 · 模型管理</title>
+<style>
+:root {
+  --page:#f5f4ef; --panel:#fffefa; --ink:#202d28; --dim:#53645b; --rule:#d7ded5;
+  --green:#185e47; --dark:#173f33; --pale:#e8f0df; --lime:#d7edaa;
+  --warning:#79551c; --alert:#8b2c2e;
+  font-family:"IBM Plex Sans","Noto Sans CJK TC",system-ui,sans-serif; color:var(--ink);
+}
+* { box-sizing:border-box; }
+body { margin:0; background:var(--page); line-height:1.55; }
+h1,h2,h3,p { margin:0; }
+h1 { font-size:clamp(2.5rem,7vw,4.8rem); line-height:1.06; letter-spacing:-.045em; }
+h2 { font-size:clamp(1.35rem,3vw,2rem); letter-spacing:-.025em; }
+h3,legend { font-size:1rem; font-weight:700; }
+a { color:var(--green); text-underline-offset:.2em; }
+header { background:var(--dark); color:#f2f7ed; }
+.wrap { width:min(1190px,94%); margin:auto; }
+.topline { border-bottom:1px solid #4f6c61; display:flex; justify-content:space-between; align-items:center; gap:12px; padding:13px 0; flex-wrap:wrap; }
+.topline span { font-weight:700; }
+.topline a { color:#d7edaa; font-size:.9rem; }
+.hero { display:flex; justify-content:space-between; gap:16px; align-items:end; padding:clamp(25px,4vw,52px) 0; }
+.hero p { margin-top:10px; color:#d5e1d8; }
+.hero .badge { align-self:flex-start; white-space:nowrap; color:#d9e4d9; border:1px solid #678478; padding:3px 12px; border-radius:999px; font-size:.85rem; }
+nav { background:#eef1e8; border-bottom:1px solid var(--rule); }
+nav .wrap { display:flex; flex-wrap:wrap; column-gap:26px; row-gap:5px; padding:12px 0; }
+nav a { text-decoration:none; font-weight:600; font-size:.9rem; }
+nav a:hover { text-decoration:underline; }
+main { padding-bottom:40px; }
+section,details { scroll-margin-top:10px; }
+.section-top,.tools,.form-actions,.meta,.legend-row { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+.section-top { margin:26px 0 12px; }
+.tools,.form-actions,.legend-row { justify-content:flex-start; }
+.metrics { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
+.stat,.panel,details { border:1px solid var(--rule); border-radius:13px; background:var(--panel); }
+.stat { padding:15px 17px; }
+.stat span { display:block; color:var(--dim); font-size:.87rem; }
+.stat strong { display:block; font:650 clamp(1.12rem,2.6vw,1.64rem)/1.35 ui-monospace,"Noto Sans Mono CJK TC",monospace; margin:5px 0; overflow-wrap:anywhere; }
+.stat:first-child { background:var(--pale); border-color:#c7d5be; }
+.panel { padding:clamp(16px,3vw,26px); }
+.grid { display:grid; grid-template-columns:minmax(0,1.55fr) minmax(240px,1fr); gap:12px; align-items:start; }
+.fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+label { display:flex; flex-direction:column; gap:4px; min-width:0; font-size:.85rem; color:var(--dim); }
+label.flag { gap:8px; align-items:center; flex-direction:row; }
+input,select,textarea { width:100%; min-width:0; font:inherit; font-size:1rem; color:var(--ink); background:white; border:1px solid #a3b3a7; border-radius:6px; padding:8px; }
+input[type="checkbox"] { width:1.15rem; height:1.15rem; accent-color:var(--green); }
+textarea { resize:vertical; min-height:72px; }
+fieldset { padding:0; margin:0; border:0; min-width:0; }
+legend { margin-bottom:9px; }
+.span { grid-column:1/-1; }
+small,.hint { color:var(--dim); font-size:.85rem; line-height:1.55; }
+.hint { margin:7px 0 12px; }
+.form-actions { margin-top:14px; }
+button { font:inherit; font-size:.92rem; padding:7px 14px; border-radius:7px; border:1px solid #a2b5a7; background:var(--panel); color:var(--green); cursor:pointer; }
+button.primary { border-color:var(--green); background:var(--green); color:white; }
+button:hover { filter:brightness(.94); }
+button:disabled { opacity:.55; cursor:wait; }
+:focus-visible { outline:3px solid #477fa8; outline-offset:3px; }
+fieldset:disabled { opacity:.66; }
+.output { min-height:76px; padding:12px; border-radius:8px; background:#eef1e9; white-space:pre-wrap; overflow-wrap:anywhere; font: .86rem/1.65 ui-monospace,monospace; margin:8px 0 0; max-height:38rem; overflow:auto; }
+.error { color:var(--alert); }
+.status { min-height:1.45em; color:var(--dim); font-size:.9rem; }
+.status.error { color:var(--alert); }
+.table-wrap { overflow:auto; max-width:100%; }
+table { border-collapse:collapse; min-width:610px; width:100%; text-align:left; font-size:.9rem; }
+th,td { padding:10px 8px; border-bottom:1px solid var(--rule); vertical-align:top; overflow-wrap:anywhere; }
+th { color:var(--dim); font-size:.8rem; }
+td small { display:block; margin-top:4px; }
+.empty { padding:12px 4px; color:var(--dim); }
+details { margin-top:14px; padding:0 clamp(15px,3vw,24px); }
+details summary { cursor:pointer; padding:14px 0; font-weight:700; }
+details > :last-child:not(summary) { margin-bottom:18px; }
+.split { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+hr { border:0; border-top:1px solid var(--rule); margin:20px 0; }
+@media(max-width:800px) {
+ .grid,.split { grid-template-columns:minmax(0,1fr); }
+ .metrics { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+@media(max-width:490px) {
+ .hero { display:block; }
+ .hero .badge { display:inline-block; margin-top:11px; }
+ .fields { grid-template-columns:minmax(0,1fr); }
+ nav .wrap { column-gap:16px; }
+ .metrics { gap:7px; }
+ .stat { padding:10px; }
+}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+<div class="topline"><span>私用模型管理</span><a href="/report.docx" download>下載繁體報告</a></div>
+<div class="hero"><div><h1>Testmodel 1.0</h1><p>管理模型與工具服務的報價、驗收證據及用量。</p></div><span id="release" class="badge">尚未發布</span></div>
+</div></header>
+<nav aria-label="功能"><div class="wrap"><a href="#overview">用量</a><a href="#quote">估價與預留</a><a href="#catalog">服務目錄</a><a href="#providers">供應商</a><a href="#ledger">帳本</a></div></nav>
+<main class="wrap">
+<section id="overview">
+<div class="section-top"><h2>用量與預算</h2><div class="tools"><span id="sync-status" class="status" role="status"></span><button id="refresh" type="button">重新整理</button></div></div>
+<div class="metrics">
+<div class="stat"><span>可用月額</span><strong id="remaining">—</strong><span id="month">本機帳本 · USD</span></div>
+<div class="stat"><span>已結算</span><strong id="spent">—</strong><span>依帳本登記金額</span></div>
+<div class="stat"><span>已預留</span><strong id="reserved">—</strong><span>待結算或取消</span></div>
+<div class="stat"><span>派單狀態</span><strong id="stopped">—</strong><span id="request-max">每次上限尚待讀取</span></div></div>
+<details><summary>變更預算與停用派單</summary><form id="policy-form">
+<div class="fields"><label>每次上限（USD）<input name="per_request_usd" type="number" step="any" min="0" required></label>
+<label>每月上限（USD）<input name="monthly_usd" type="number" step="any" min="0" required></label>
+<label class="flag span"><input type="checkbox" name="stopped">停用新派單</label></div>
+<div class="form-actions"><button class="primary" type="submit">儲存政策</button><span id="policy-msg" role="status"></span></div></form></details>
+</section>
+<section id="quote"><div class="section-top"><h2>估價與本機預留</h2></div>
+<div class="grid"><form class="panel" id="quote-form"><fieldset><legend>所需服務</legend><div class="fields" id="quote-fields"></div></fieldset>
+<p class="hint" id="unit-help"></p><div class="form-actions"><button type="submit" class="primary">查詢符合條件的估價</button></div>
+<hr><label>預留編號<input type="text" id="reserve-id" placeholder="例如 work-001"></label>
+<div class="form-actions"><button type="button" id="reserve">建立本機預留</button></div>
+<p class="hint">預留只占用本機帳本額度。真實模型呼叫需另行提交。</p></form>
+<div class="panel"><h3>估價或預留結果</h3><p class="hint">依版本、計費單位、報價效期及驗收門檻篩選。缺少有效報價或驗收證據時，無法派單。</p><pre id="quote-out" class="output" role="status">尚未查詢</pre></div></div></section>
+<section id="catalog"><div class="section-top"><h2>服務目錄</h2><button type="button" id="new-service">新增服務</button></div>
+<div class="panel"><p class="hint">價格取自登記的價源，驗收狀態取自登記的證據。是否能呼叫供應商，須另做連線測試。</p><div class="table-wrap" id="services-table"></div></div>
+<details id="edit-service"><summary id="service-summary">登記服務與驗收資料</summary>
+<form id="service-form"><div class="fields" id="service-fields"></div>
+<div class="form-actions"><button class="primary" type="submit">儲存服務</button><span id="service-msg" role="status"></span></div></form></details></section>
+<section id="providers"><div class="section-top"><h2>訓練與推理供應商</h2></div>
+<div class="panel"><p class="hint">從後端讀取供應商狀態。檢查連線用於驗證可用性，模型推理使用下方的獨立表單。</p><div id="providers-table" class="table-wrap"></div>
+<pre id="probe-out" class="output" role="status">尚未檢查連線</pre></div>
+<details><summary>提交真實推理請求</summary>
+<p class="hint">此入口使用已設定的私有 OpenAI 相容推理端點。提交後會送出提示，並可能依實際用量產生費用。請先確認服務、版本與內容授權。</p>
+<form id="infer-form"><div class="fields">
+<label>服務 ID<input name="service_id" value="openai-compatible" readonly required></label><label>請求編號<input name="request_id" required></label>
+<label>最大輸出 token<input type="number" name="max_output_tokens" min="1" step="1" required></label>
+<label class="span">提示內容<textarea name="prompt" required></textarea></label></div>
+<div class="form-actions"><button type="submit">送出至供應商（可能收費）</button></div></form>
+<pre id="infer-out" class="output" role="status">尚未送出真實請求</pre></details></section>
+<section id="ledger"><div class="section-top"><h2>本機使用帳本</h2></div>
+<div class="panel"><div class="table-wrap" id="ledger-table"></div>
+<hr><form id="ledger-form"><div class="fields"><label>預留或請求編號<input name="request_id" required></label>
+<label>實際費用（USD）<input type="number" min="0" step="any" name="actual_usd"></label></div>
+<div class="form-actions"><button type="submit" class="primary">登記結算</button><button type="button" id="cancel">取消本機預留</button></div></form>
+<pre id="ledger-out" class="output" role="status">尚未變更帳本</pre></div></section>
+
+</main>
+<script>
+"use strict";
+const byId = id => document.getElementById(id);
+const usd = new Intl.NumberFormat("zh-TW",{style:"currency",currency:"USD",currencyDisplay:"code",maximumFractionDigits:6});
+const money = v => v == null || v === "" || !Number.isFinite(Number(v)) ? "—" : usd.format(Number(v));
+const text = value => value == null || value === "" ? "—" : String(value);
+const units = {million_tokens:"每百萬 token",request:"每次請求",gpu_hour:"每 GPU 小時",gb_month:"每 GB 月"};
+const stages = {reserved:"已預留",dispatched:"已送出，待對帳",settled:"已結算",cancelled:"已取消",canceled:"已取消"};
+const routeType = {estimated_cost:"預估支出最低",success_cost:"每成功任務成本最低"};
+const state = {policy:null,services:[],reservations:[],providers:[]};
+function node(tag,content) {
+  const element = document.createElement(tag);
+  if (content != null) element.textContent = String(content);
+  return element;
+}
+function btn(title,action) {
+  const button = node("button",title); button.type="button";
+  button.addEventListener("click",action); return button;
+}
+function field(parent,name,label,options={}) {
+  const block=node("label"), caption=node("span",label);
+  let input;
+  if(options.choices) {
+    input=node("select");
+    for(const [key,title] of Object.entries(options.choices)) {
+      const choice=node("option",title); choice.value=key; input.append(choice);
+    }
+  } else {
+    input=node(options.long?"textarea":"input");
+    if(!options.long) input.type=options.type || "text";
+    if(input.type==="number") {input.min="0"; input.step="any";}
+    if(input.type==="datetime-local") input.step="1";
+    if(options.max != null) input.max=options.max;
+  }
+  input.name=name;
+  input.required=Boolean(options.required);
+  if(options.hint) input.placeholder=options.hint;
+  if(options.full) block.classList.add("span");
+  if(input.type==="checkbox") {
+    block.classList.add("flag"); block.append(input,caption);
+  } else { block.append(caption,input); }
+  parent.append(block);
+}
+function fields(id,definitions) {
+  for(const [name,label,opts] of definitions) field(byId(id),name,label,opts);
+}
+const required={required:true}, positive={type:"number",required:true};
+const commonFields=[
+  ["capability","能力類別",{required:true,hint:"例如 inference、training"}],
+  ["model","模型或資源名稱",required],["revision","精確版本",required],
+  ["unit","計費單位",{choices:units}]
+];
+fields("quote-fields",[
+  ...commonFields, ["input_qty","輸入用量",positive],["output_qty","輸出 token 數",{type:"number"}],
+  ["suite_id","驗收套件 ID",{}],["min_success_pct","最低成功率（%）",{type:"number",max:100}],
+  ["optimization","選擇依據",{choices:routeType,full:true}]
+]);
+fields("service-fields",[
+  ["id","服務 ID",required],["label","顯示名稱",required],...commonFields.map(([name,title,opts]) =>
+    [name,title,name==="model"||name==="revision"?{}:opts]),
+  ["endpoint","端點（不含金鑰）",{full:true}],
+  ["price_in_usd","輸入單價（USD／登記單位）",{type:"number"}],["price_out_usd","輸出單價（USD／百萬 token）",{type:"number"}],
+  ["quoted_at","報價生效（本機時間）",{type:"datetime-local"}],
+  ["expires_at","報價到期（本機時間）",{type:"datetime-local"}],
+  ["price_source","價源網址或報價紀錄",{full:true}],
+  ["suite_id","驗收套件 ID",{}],["success_pct","套件成功率（%）",{type:"number",max:100}],
+  ["evidence","驗收證據路徑或識別碼",{long:true,full:true}],
+  ["verified","已核對驗收證據",{type:"checkbox"}],["enabled","啟用此服務",{type:"checkbox"}]
+]);
+function unitNote() {
+  const form=byId("quote-form"), kind=form.elements.unit.value;
+  const output=form.elements.output_qty;
+  output.disabled=kind!=="million_tokens";
+  if(output.disabled) output.value="";
+  form.elements.input_qty.step=["million_tokens","request"].includes(kind)?"1":"any";
+  output.step="1";
+  byId("unit-help").textContent=kind==="million_tokens"?
+    "單價按百萬 token 登記，這裡填原始 token 數量。":
+    "輸入用量以「"+units[kind]+"」計算。此單位只按輸入數量估價。";
+}
+byId("quote-form").elements.unit.addEventListener("change",unitNote); unitNote();
+function formData(form) {
+  const result={};
+  for(const input of form.elements) {
+    if(!input.name || input.disabled) continue;
+    if(input.type==="checkbox") result[input.name]=input.checked;
+    else if(input.type==="datetime-local") {
+      if(input.value) result[input.name]=new Date(input.value).toISOString();
+    } else if(input.value.trim()!=="") result[input.name]=input.value.trim();
+  }
+  return result;
+}
+function localDate(value) {
+  if(!value) return "";
+  const d=new Date(value);
+  if(!Number.isFinite(d.getTime())) return "";
+  return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,19);
+}
+function assign(form,values) {
+  for(const item of form.elements) {
+    if(!item.name || !(item.name in values)) continue;
+    const v=values[item.name];
+    if(item.type==="checkbox") item.checked=Boolean(v);
+    else item.value=item.type==="datetime-local"?localDate(v):(v ?? "");
+  }
+}
+function output(id,v,isError=false) {
+  const target=byId(id);
+  target.textContent=typeof v==="string"?v:JSON.stringify(v,null,2);
+  target.classList.toggle("error",isError);
+}
+async function api(path,body) {
+  const options={method:body===undefined?"GET":"POST",cache:"no-store",credentials:"same-origin",
+    headers:{"X-Testmodel-Admin":"1","Content-Type":"application/json"}};
+  if(body!==undefined) options.body=JSON.stringify(body);
+  const response=await fetch("/api/"+path,options);
+  let data;
+  try {data=await response.json();}
+  catch {throw Error("管理服務未傳回 JSON（HTTP "+response.status+"）。");}
+  if(!response.ok) throw Error(data?.error || "HTTP "+response.status);
+  return data;
+}
+function table(target,headings,entries,emptyTitle,draw) {
+  target.replaceChildren();
+  if(!entries.length) { const p=node("p",emptyTitle);p.className="empty";target.append(p);return; }
+  const t=node("table"),thead=node("thead"),row=node("tr"),body=node("tbody");
+  for(const title of headings) {const th=node("th",title);th.scope="col";row.append(th);}
+  thead.append(row);t.append(thead,body);
+  for(const item of entries) {
+    const tr=node("tr");
+    for(const value of draw(item)) {const td=node("td");td.append(value instanceof Node?value:document.createTextNode(text(value)));tr.append(td);}
+    body.append(tr);
+  }
+  target.append(t);
+}
+function lines(items) {
+  const div=node("div");
+  items.forEach((str,index)=>div.append(node(index===0?"span":"small",str)));
+  return div;
+}
+function dateLabel(value) {
+  const date=new Date(value);
+  return value && Number.isFinite(date.getTime())?date.toLocaleString("zh-TW",{hour12:false}):"—";
+}
+function editService(item) {
+  const form=byId("service-form");form.reset();
+  if(item) assign(form,item);
+  form.elements.id.readOnly=Boolean(item);
+  output("service-msg","");
+  byId("service-summary").textContent=item?"編輯服務 · "+text(item.label):"登記新服務";
+  const editor=byId("edit-service");editor.open=true;editor.scrollIntoView({block:"start"});
+  form.elements[item?"label":"id"].focus({preventScroll:true});
+}
+byId("new-service").addEventListener("click",()=>editService(null));
+function useService(s) {
+  const f=byId("quote-form");
+  assign(f,{capability:s.capability,model:s.model,revision:s.revision,unit:s.unit,suite_id:s.suite_id});
+  unitNote();
+  byId("quote").scrollIntoView();
+  f.elements.input_qty.focus({preventScroll:true});
+}
+function render(data) {
+  Object.assign(state,data);
+  const {usage,policy,services,reservations,providers}=state;
+  byId("remaining").textContent=money(usage.remaining_usd);
+  byId("spent").textContent=money(usage.spent_usd); byId("reserved").textContent=money(usage.reserved_usd);
+  byId("month").textContent=text(usage.month)+" · 月額 "+money(policy.monthly_usd);
+  byId("stopped").textContent=policy.stopped?"已停用":"已啟用";
+  byId("request-max").textContent="每次上限 "+money(policy.per_request_usd);
+  assign(byId("policy-form"),policy);
+  table(byId("services-table"),["服務與能力","單價及來源","效期（本機時間）","驗收與套件","操作"],services,
+    "尚未登記服務；可先新增服務、價源與驗收資料。",s=>{
+      const actions=node("div");actions.className="tools";
+      actions.append(btn("編輯",()=>editService(s)),btn("帶入估價",()=>useService(s)));
+      return [lines([text(s.label),text(s.id)+" · "+text(s.capability),text(s.model)+" · "+text(s.revision)]),
+        lines([text(units[s.unit]||s.unit),"輸入 "+money(s.price_in_usd),"輸出 "+money(s.price_out_usd),"價源 "+text(s.price_source)]),
+        lines(["起 "+dateLabel(s.quoted_at),"迄 "+dateLabel(s.expires_at)]),
+        lines([(s.enabled?"啟用":"停用")+" · "+(s.verified?"已驗證":"待驗證"),"套件 "+text(s.suite_id),
+          "成功率 "+(s.success_pct==null?"—":s.success_pct+"%"),"證據 "+text(s.evidence)]),actions];
+    });
+  table(byId("providers-table"),["供應商","本機設定","操作"],providers,"目前沒有可查詢的供應商。",p=>
+    [lines([text(p.name),text(p.id)]),p.configured?"已設定，連線待實測":"未設定或由外部身分提供",
+      btn("檢查連線",event=>action(event.currentTarget,"probe","probe-out",{provider_id:p.id},false))]);
+  table(byId("ledger-table"),["請求與服務","時間","預留／實際費用","狀態","操作"],reservations,
+    "帳本尚無紀錄。",r=>[lines([text(r.request_id),text(r.service_id)]),dateLabel(r.created_at),
+      lines(["預留 "+money(r.reserved_usd),"實際 "+money(r.actual_usd)]),text(stages[r.status]||r.status),
+      btn("帶入編號",()=>{byId("ledger-form").elements.request_id.value=r.request_id;})]);
+}
+let lastRefresh=0;
+async function refresh() {
+  const serial=++lastRefresh;
+  output("sync-status","讀取本機資料中…");
+  try {
+    const data=await api("state");
+    if(serial===lastRefresh) {render(data);output("sync-status","更新於 "+new Date().toLocaleTimeString("zh-TW"));}
+  } catch(e) {if(serial===lastRefresh) output("sync-status","讀取失敗 · "+e.message,true);}
+}
+byId("refresh").addEventListener("click",refresh);
+async function action(button,path,target,body,refreshAfter=true) {
+  button.disabled=true;output(target,"處理中…");
+  try {
+    const result=await api(path,body);
+    if(path==="policy"||path==="service") output(target,"已儲存");
+    else if(path==="quote"||path==="reserve") {
+      const summary=["服務　"+text(result.label || result.service_id), "預估費用　"+money(result.estimated_usd)];
+      if(path==="quote") summary.push("可否預留　"+(result.can_reserve?"可以":"目前無法預留"));
+      else summary.push("預留編號　"+text(result.request_id),"狀態　"+text(stages[result.status]||result.status));
+      if(result.reason) summary.push("原因　"+result.reason);
+      output(target,summary.join("\n")+"\n\n"+JSON.stringify(result,null,2));
+    } else if(path==="probe") {
+      const summary=["供應商　"+text(result.provider),"檢查狀態　"+text(result.status),
+        "訓練權限　"+text(result.training),"檢查說明　"+text(result.detail)];
+      if(Array.isArray(result.models)) summary.push("模型清單　"+(result.models.join("、")||"尚未取得"));
+      output(target,summary.join("\n"));
+    } else output(target,result);
+    if(refreshAfter) await refresh();
+  } catch(e) {output(target,"操作失敗 · "+e.message,true);}
+  finally {button.disabled=false;}
+}
+function onSubmit(id,callback) {
+  byId(id).addEventListener("submit",e=>{e.preventDefault();callback(e.currentTarget,e.submitter||e.currentTarget.querySelector("button[type=submit]"));});
+}
+onSubmit("policy-form",(f,b)=>action(b,"policy","policy-msg",formData(f)));
+onSubmit("service-form",(f,b)=>action(b,"service","service-msg",formData(f)));
+onSubmit("quote-form",(f,b)=>action(b,"quote","quote-out",formData(f),false));
+byId("reserve").addEventListener("click",e=>{
+  const f=byId("quote-form"), id=byId("reserve-id").value.trim();
+  if(!f.reportValidity()) return;
+  if(!id) {output("quote-out","請填寫本次操作的唯一預留編號。",true);byId("reserve-id").focus();return;}
+  action(e.currentTarget,"reserve","quote-out",{...formData(f),request_id:id});
+});
+onSubmit("infer-form",(f,b)=>{
+  const body=formData(f);body.max_output_tokens=Number(body.max_output_tokens);
+  action(b,"infer","infer-out",body);
+});
+onSubmit("ledger-form",(f,b)=>{
+  const body=formData(f);
+  if(body.actual_usd===undefined){output("ledger-out","請填入實際費用。",true);f.elements.actual_usd.focus();return;}
+  action(b,"settle","ledger-out",body);
+});
+byId("cancel").addEventListener("click",e=>{
+  const el=byId("ledger-form").elements.request_id;
+  if(!el.reportValidity()) return;
+  action(e.currentTarget,"cancel","ledger-out",{request_id:el.value.trim()});
+});
+refresh();
+</script>
+</body></html>
