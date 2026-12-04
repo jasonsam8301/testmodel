@@ -12,6 +12,8 @@ python3 -m admin.server --database /path/to/private/ledger.sqlite
 
 Open `http://127.0.0.1:8765/` on the same machine. The default ledger stops dispatch and sets both budgets to zero. The interface can compare rate cards, reserve costs, reconcile usage and probe configured providers. Executing a real completion requires the OpenAI Python SDK, a compatible deployment, verified rates and a budget.
 
+The Tinker catalog can use the Tinker SDK (verified with `tinker==0.41.0`) if the provider's Cloudflare edge rejects the generic HTTP client. The catalog shows training and sampling availability without starting a job.
+
 ## Development checks
 
 ```sh

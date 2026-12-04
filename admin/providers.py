@@ -1,4 +1,5 @@
 """Read-only model catalog probes. All endpoints and credentials are server configuration."""
+import asyncio
 import ipaddress
 import json
 import os
@@ -12,6 +13,8 @@ from urllib.parse import unquote, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 TINKER_MODEL = "zai-org/GLM-5.3:peft:262144"
+TINKER_API = "https://tinker.thinkingmachines.dev/services/tinker-prod"
+TINKER_CATALOG_PATH = "/api/v1/get_server_capabilities"
 SOURCES = {
     "tinker": ("Tinker", ("TINKER_API_KEY",)),
     "fireworks": ("Fireworks AI", ("FIREWORKS_API_KEY",)),
@@ -86,6 +89,40 @@ def _read_json(url, headers):
     return json.loads(data)
 
 
+async def _read_tinker_with_sdk(key):
+    import httpx
+    from tinker import APIStatusError
+    from tinker._client import AsyncTinker
+    from tinker.lib._auth_token_provider import AuthTokenProvider
+
+    class EnvironmentBinding(AuthTokenProvider):
+        async def get_token(self):
+            # Managed cloud bindings can be opaque until the network proxy resolves them.
+            return key
+
+    try:
+        async with httpx.AsyncClient(follow_redirects=False) as transport:
+            async with AsyncTinker(base_url=TINKER_API, max_retries=0, timeout=8.0,
+                                   http_client=transport, _auth=EnvironmentBinding()) as client:
+                response = await client.get(TINKER_CATALOG_PATH, cast_to=httpx.Response)
+                return response.json()
+    except APIStatusError as exc:
+        # Preserve HTTP status without exposing provider messages or organization details.
+        raise HTTPError(TINKER_API + TINKER_CATALOG_PATH, exc.status_code,
+                        "Tinker catalog request failed", None, None) from None
+
+
+def _read_tinker_catalog():
+    key = os.environ["TINKER_API_KEY"]
+    try:
+        return _read_json(TINKER_API + TINKER_CATALOG_PATH, {"X-API-Key": key})
+    except HTTPError as exc:
+        if exc.code != 403 or not exc.headers or not exc.headers.get("cf-ray"):
+            raise
+        exc.close()
+        return asyncio.run(_read_tinker_with_sdk(key))
+
+
 def compatible_base_url(url=None):
     """Return the approved server-configured base URL without a trailing slash."""
     parsed = urlsplit(os.environ["TESTMODEL_OPENAI_BASE_URL"] if url is None else url)
@@ -148,18 +185,22 @@ def _azure_deployments():
             return _ids([{"name": item.name} for item in items], "name")
 
 
+def _availability(target, flag):
+    if target is None or target.get(flag) is False:
+        return "unavailable"
+    return "verified_capability" if target.get(flag) is True else "unknown"
+
+
 def _catalog(source):
     training = "unknown"
+    sampling = None
     if source == "tinker":
-        data = _read_json("https://tinker.thinkingmachines.dev/services/tinker-prod/api/v1/get_server_capabilities",
-                          {"X-API-Key": os.environ["TINKER_API_KEY"]})
+        data = _read_tinker_catalog()
         rows = data["supported_models"]
         models = _ids(rows, "model_name")
         target = next((r for r in rows if r["model_name"] == TINKER_MODEL), None)
-        if target is None or target.get("trainable") is False:
-            training = "unavailable"
-        elif target.get("trainable") is True:
-            training = "verified_capability"
+        training = _availability(target, "trainable")
+        sampling = _availability(target, "sampleable")
         if TINKER_MODEL in models:
             models = [TINKER_MODEL, *(name for name in models if name != TINKER_MODEL)]
     elif source == "fireworks":
@@ -198,7 +239,7 @@ def _catalog(source):
         models = _azure_deployments()
     else:
         raise ValueError("unknown provider")
-    return models, training
+    return models, training, sampling
 
 
 def probe(provider_id: str) -> dict:
@@ -211,7 +252,7 @@ def probe(provider_id: str) -> dict:
         result["detail"] = "服務端尚未設定所需的連線或憑證。"
     else:
         try:
-            ids, training = _catalog(provider_id)
+            ids, training, sampling = _catalog(provider_id)
             # A misconfigured service might echo its key in an ID. Never render it.
             secrets = [os.environ[n] for n in (
                 "TINKER_API_KEY", "FIREWORKS_API_KEY", "HF_TOKEN", "TESTMODEL_OPENAI_API_KEY",
@@ -223,6 +264,8 @@ def probe(provider_id: str) -> dict:
                           detail=("ARM 讀取部署清單成功，最多列出 100 個部署名稱。推理與訓練待另驗。"
                                   if provider_id == "azure-openai" else
                                   "目錄讀取成功，最多列出 100 項。實際推理與訓練需要各自驗收。"))
+            if sampling is not None:
+                result["sampling"] = sampling
         except HTTPError as error:
             result.update(status="error", detail=f"目錄請求收到 HTTP {error.code}。")
         except ImportError:

@@ -370,6 +370,7 @@ async function action(button,path,target,body,refreshAfter=true) {
     } else if(path==="probe") {
       const summary=["供應商　"+text(result.provider),"檢查狀態　"+text(result.status),
         "訓練權限　"+text(result.training),"檢查說明　"+text(result.detail)];
+      if(result.sampling) summary.push("取樣權限　"+text(result.sampling));
       if(Array.isArray(result.models)) summary.push("模型清單　"+(result.models.join("、")||"尚未取得"));
       output(target,summary.join("\n"));
     } else output(target,result);

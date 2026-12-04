@@ -41,6 +41,25 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(read.call_args.args[1], {"X-API-Key": "test-only-credential"})
         self.assertNotIn("test-only-credential", json.dumps(result))
 
+    @patch.object(api, "_read_tinker_with_sdk")
+    @patch.object(api, "_read_json")
+    def test_tinker_uses_sdk_when_cloud_edge_rejects_generic_http(self, read, sdk):
+        os.environ["TINKER_API_KEY"] = "test-only-credential"
+        read.side_effect = HTTPError("https://example.invalid/", 403, "blocked",
+                                     {"cf-ray": "fixture"}, None)
+        sdk.return_value = {"supported_models": [{"model_name": api.TINKER_MODEL, "trainable": True,
+                                                  "sampleable": False}]}
+        result = api.probe("tinker")
+        self.assertEqual(result["status"], "verified")
+        self.assertEqual(result["training"], "verified_capability")
+        self.assertEqual(result["sampling"], "unavailable")
+        sdk.assert_awaited_once_with("test-only-credential")
+
+        sdk.reset_mock()
+        read.side_effect = HTTPError("https://example.invalid/", 402, "billing", None, None)
+        self.assertIn("402", api.probe("tinker")["detail"])
+        sdk.assert_not_awaited()
+
     @patch.object(api, "_read_json")
     def test_hub_auth_and_model_listing(self, read):
         os.environ["HF_TOKEN"] = "test-only-credential"
