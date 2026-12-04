@@ -1,6 +1,7 @@
 import json
 import os
 import threading
+import time
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from importlib.util import find_spec
@@ -96,6 +97,87 @@ class ProviderTests(unittest.TestCase):
             self.assertEqual(result["models"], ["publishers/google/models/example"])
             kwargs = instance.models.list.call_args.kwargs["config"]
             self.assertTrue(types.ListModelsConfig(**kwargs).query_base)
+
+    def test_azure_scope_and_identity_both_required(self):
+        def configured():
+            return next(p["configured"] for p in api.providers() if p["id"] == "azure-openai")
+        os.environ.update(AZURE_SUBSCRIPTION_ID="12345678-1234-1234-1234-123456789012",
+                          TESTMODEL_AZURE_RESOURCE_GROUP="sample-rg", TESTMODEL_AZURE_ACCOUNT="sample")
+        self.assertFalse(configured())
+        os.environ["AZURE_TOKEN_CREDENTIALS"] = "ManagedIdentityCredential"
+        self.assertTrue(configured())
+        os.environ["TESTMODEL_AZURE_RESOURCE_GROUP"] = "../another"
+        self.assertFalse(configured())
+        self.assertEqual(api.probe("azure-openai")["status"], "unconfigured")
+
+    def test_azure_sdk_deployment_pages_and_restricted_destination(self):
+        try:
+            from azure.core.credentials import AccessToken
+            from azure.identity import DefaultAzureCredential
+            from azure.mgmt.cognitiveservices import CognitiveServicesManagementClient
+            from requests import Response
+        except ImportError:
+            self.skipTest("optional Azure management and identity SDKs")
+
+        subscription = "12345678-1234-1234-1234-123456789012"
+        os.environ.update(AZURE_SUBSCRIPTION_ID=subscription, TESTMODEL_AZURE_RESOURCE_GROUP="test-rg",
+                          TESTMODEL_AZURE_ACCOUNT="fixture", AZURE_TOKEN_CREDENTIALS="ManagedIdentityCredential")
+        base = (f"https://management.azure.com/subscriptions/{subscription}/resourceGroups/test-rg/"
+                "providers/Microsoft.CognitiveServices/accounts/fixture/deployments")
+        paths = []
+        scopes = []
+
+        class FakeCredential:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                pass
+
+            def get_token(self, *args, **kwargs):
+                scopes.append(args)
+                return AccessToken("fake-arm-fixture", int(time.time()) + 3600)
+
+        def send(session, req, **kwargs):
+            paths.append(req.url)
+            self.assertEqual(req.method, "GET")
+            self.assertTrue(req.url.startswith(base + "?"))
+            self.assertEqual(req.headers.get("Authorization"), "Bearer fake-arm-fixture")
+            body = {"value": [{"name": "fixture-first"}], "nextLink": next_link}
+            if len(paths) == 2:
+                body = {"value": [{"name": "fixture-second"}]}
+            reply = Response()
+            reply.raw = MagicMock()
+            reply.status_code = status
+            reply.request = req
+            reply.headers["Content-Type"] = "application/json"
+            reply._content = json.dumps(body).encode()
+            reply._content_consumed = True
+            return reply
+
+        with patch("azure.identity.DefaultAzureCredential", autospec=DefaultAzureCredential,
+                   return_value=FakeCredential()) as identity, patch("requests.Session.send", autospec=True,
+                                                                    side_effect=send):
+            status = 200
+            next_link = base + "?page=2"
+            result = api.probe("azure-openai")
+            self.assertEqual(result["status"], "verified", result)
+            self.assertEqual(result["models"], ["fixture-first", "fixture-second"])
+            self.assertEqual(result["training"], "unknown")
+            self.assertEqual(len(paths), 2)
+            self.assertIn("page=2", paths[1])
+            self.assertEqual(scopes, [("https://management.azure.com/.default",)])
+            self.assertFalse(identity.call_args.kwargs["exclude_managed_identity_credential"])
+            self.assertTrue(identity.call_args.kwargs["exclude_environment_credential"])
+            for unsafe in ["https://changed.invalid/deployments", base.replace("test-rg","other-group")]:
+                paths.clear()
+                next_link = unsafe
+                self.assertEqual(api.probe("azure-openai")["status"], "error")
+                self.assertEqual(len(paths), 1, "out-of-scope nextLink must not reach the transport")
+            for status in (401, 403):
+                paths.clear()
+                self.assertEqual(api.probe("azure-openai")["status"], "error")
+                self.assertEqual(len(paths), 1, "a denied list must not trigger ARM registration")
 
     def test_real_local_catalog_and_redirect_rejection(self):
         paths = []

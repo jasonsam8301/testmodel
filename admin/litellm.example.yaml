@@ -1,0 +1,21 @@
+# Start this optional proxy on 127.0.0.1. Keep the admin ledger in charge of
+# service selection. Register each alias as a separate, versioned service.
+model_list:
+  - model_name: testmodel-site-a
+    litellm_params:
+      model: os.environ/TESTMODEL_SITE_A_MODEL
+      api_base: os.environ/TESTMODEL_SITE_A_BASE_URL
+      api_key: os.environ/TESTMODEL_SITE_A_API_KEY
+  - model_name: testmodel-site-b
+    litellm_params:
+      model: os.environ/TESTMODEL_SITE_B_MODEL
+      api_base: os.environ/TESTMODEL_SITE_B_BASE_URL
+      api_key: os.environ/TESTMODEL_SITE_B_API_KEY
+
+router_settings:
+  num_retries: 0
+  fallbacks: []
+  context_window_fallbacks: []
+
+general_settings:
+  master_key: os.environ/TESTMODEL_LITELLM_MASTER_KEY

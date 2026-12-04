@@ -1,7 +1,24 @@
 # Testmodel 1.0
 
-Engineering tools for a private coding model. The development branch is `main-mian`.
+Development happens on `main-mian`. This branch contains engineering tools and synthetic fixtures for a private coding model. Model weights, training corpora, API credentials and internal reports are managed separately.
 
-Run the offline checks with `bash ci/offline-checks.sh`. They use synthetic inputs.
-Launch the local dashboard with `python3 -m admin.server --database /path/to/private/admin.sqlite`.
-New ledgers start with a zero budget and dispatch stopped.
+## Local administration
+
+Run the dashboard from the repository root with Python 3.12:
+
+```sh
+python3 -m admin.server --database /path/to/private/ledger.sqlite
+```
+
+Open `http://127.0.0.1:8765/` on the same machine. The default ledger stops dispatch and sets both budgets to zero. The interface can compare rate cards, reserve costs, reconcile usage and probe configured providers. Executing a real completion requires the OpenAI Python SDK, a compatible deployment, verified rates and a budget.
+
+## Development checks
+
+```sh
+bash ci/offline-checks.sh
+python3 training/train_lora.py --check-data
+python3 learning/update.py --help
+python3 release/verify.py --help
+```
+
+The CI workflow runs offline tests on push and pull request to `main-mian`. Mock service responses and known reference solutions test the tooling. Actual model releases require independent inference, adapter and agent evidence.

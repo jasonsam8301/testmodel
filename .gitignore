@@ -26,3 +26,8 @@ __pycache__/
 /private/
 /reports/
 /exports/
+/jobs/
+/checkpoints/
+/harness/README.md
+/learning/ingest.md
+/release/README.md

@@ -93,7 +93,7 @@ hr { border:0; border-top:1px solid var(--rule); margin:20px 0; }
 </head>
 <body>
 <header><div class="wrap">
-<div class="topline"><span>私用模型管理</span><a href="/report.docx" download>下載繁體報告</a></div>
+<div class="topline"><span>私用模型管理</span><a id="report-link" hidden download>下載繁體報告</a></div>
 <div class="hero"><div><h1>Testmodel 1.0</h1><p>管理模型與工具服務的報價、驗收證據及用量。</p></div><span id="release" class="badge">尚未發布</span></div>
 </div></header>
 <nav aria-label="功能"><div class="wrap"><a href="#overview">用量</a><a href="#quote">估價與預留</a><a href="#catalog">服務目錄</a><a href="#providers">供應商</a><a href="#ledger">帳本</a></div></nav>
@@ -127,9 +127,10 @@ hr { border:0; border-top:1px solid var(--rule); margin:20px 0; }
 <div class="panel"><p class="hint">從後端讀取供應商狀態。檢查連線用於驗證可用性，模型推理使用下方的獨立表單。</p><div id="providers-table" class="table-wrap"></div>
 <pre id="probe-out" class="output" role="status">尚未檢查連線</pre></div>
 <details><summary>提交真實推理請求</summary>
-<p class="hint">此入口使用已設定的私有 OpenAI 相容推理端點。提交後會送出提示，並可能依實際用量產生費用。請先確認服務、版本與內容授權。</p>
-<form id="infer-form"><div class="fields">
-<label>服務 ID<input name="service_id" value="openai-compatible" readonly required></label><label>請求編號<input name="request_id" required></label>
+<p class="hint">自動路由會依指定模型、版本、驗收門檻及成本策略，在已配置的相容端點中選擇服務。若只允許某一供應商接收提示，請填寫該服務 ID。提交會送出提示，可能按實際用量收費。</p>
+<form id="infer-form"><div class="tools"><button type="button" id="copy-quote">帶入目前估價條件</button><span class="status" id="copy-status" role="status"></span></div>
+<div class="fields" id="infer-routing-fields"></div><hr><div class="fields">
+<label>路由或服務 ID<input name="service_id" list="infer-service-options" value="auto" required><small>auto 為自動選擇；也可指定單一服務 ID。</small></label><label>請求編號<input name="request_id" required></label>
 <label>最大輸出 token<input type="number" name="max_output_tokens" min="1" step="1" required></label>
 <label class="span">提示內容<textarea name="prompt" required></textarea></label></div>
 <div class="form-actions"><button type="submit">送出至供應商（可能收費）</button></div></form>
@@ -141,6 +142,7 @@ hr { border:0; border-top:1px solid var(--rule); margin:20px 0; }
 <div class="form-actions"><button type="submit" class="primary">登記結算</button><button type="button" id="cancel">取消本機預留</button></div></form>
 <pre id="ledger-out" class="output" role="status">尚未變更帳本</pre></div></section>
 
+<datalist id="infer-service-options"><option value="auto"></option></datalist>
 </main>
 <script>
 "use strict";
@@ -198,6 +200,11 @@ fields("quote-fields",[
   ...commonFields, ["input_qty","輸入用量",positive],["output_qty","輸出 token 數",{type:"number"}],
   ["suite_id","驗收套件 ID",{}],["min_success_pct","最低成功率（%）",{type:"number",max:100}],
   ["optimization","選擇依據",{choices:routeType,full:true}]
+]);
+fields("infer-routing-fields",[
+  ["model","推理模型",required],["revision","精確權重版本",required],
+  ["suite_id","驗收套件 ID",{}],["min_success_pct","最低成功率（%）",{type:"number",max:100}],
+  ["optimization","派單依據",{choices:{estimated_cost:"預估單次支出最低",success_cost:"每成功任務成本最低（須填套件 ID）"},full:true}]
 ]);
 fields("service-fields",[
   ["id","服務 ID",required],["label","顯示名稱",required],...commonFields.map(([name,title,opts]) =>
@@ -306,6 +313,15 @@ function useService(s) {
 function render(data) {
   Object.assign(state,data);
   const {usage,policy,services,reservations,providers}=state;
+  const report=byId("report-link");
+  report.hidden=data.report_available!==true;
+  if(report.hidden) report.removeAttribute("href");
+  else report.setAttribute("href","/report.docx");
+  const serviceOptions=byId("infer-service-options");
+  serviceOptions.replaceChildren();
+  for(const id of ["auto",...services.filter(s=>s.capability==="inference" && s.unit==="million_tokens").map(s=>s.id)]) {
+    const option=node("option");option.value=id;serviceOptions.append(option);
+  }
   byId("remaining").textContent=money(usage.remaining_usd);
   byId("spent").textContent=money(usage.spent_usd); byId("reserved").textContent=money(usage.reserved_usd);
   byId("month").textContent=text(usage.month)+" · 月額 "+money(policy.monthly_usd);
@@ -373,8 +389,25 @@ byId("reserve").addEventListener("click",e=>{
   if(!id) {output("quote-out","請填寫本次操作的唯一預留編號。",true);byId("reserve-id").focus();return;}
   action(e.currentTarget,"reserve","quote-out",{...formData(f),request_id:id});
 });
+byId("copy-quote").addEventListener("click",()=>{
+  const quote=byId("quote-form").elements;
+  if(quote.capability.value.trim()!=="inference" || quote.unit.value!=="million_tokens") {
+    output("copy-status","請在估價區選取 inference 與每百萬 token 計費單位。",true);
+    return;
+  }
+  const target=byId("infer-form");
+  for(const key of ["model","revision","suite_id","min_success_pct","optimization"]) {
+    target.elements[key].value=quote[key].value;
+  }
+  if(Number(quote.output_qty.value)>0) target.elements.max_output_tokens.value=quote.output_qty.value;
+  output("copy-status","已帶入條件；尚未送出推理。");
+});
 onSubmit("infer-form",(f,b)=>{
   const body=formData(f);body.max_output_tokens=Number(body.max_output_tokens);
+  if(body.optimization==="success_cost" && !body.suite_id) {
+    output("infer-out","比較每成功任務成本時，請填寫共同驗收套件 ID。",true);
+    f.elements.suite_id.focus();return;
+  }
   action(b,"infer","infer-out",body);
 });
 onSubmit("ledger-form",(f,b)=>{

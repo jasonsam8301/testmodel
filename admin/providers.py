@@ -3,11 +3,12 @@ import ipaddress
 import json
 import os
 import re
+import shutil
 from contextlib import closing
 from datetime import datetime, timezone
 from itertools import islice
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 TINKER_MODEL = "zai-org/GLM-5.3:peft:262144"
@@ -18,15 +19,51 @@ SOURCES = {
     "openai-compatible": ("私有或企業 OpenAI 相容服務", ("TESTMODEL_OPENAI_BASE_URL",)),
     "aws-bedrock": ("AWS Bedrock", ("TESTMODEL_AWS_BEDROCK_REGION",)),
     "google-vertex": ("Google Vertex AI", ("TESTMODEL_VERTEX_PROJECT", "TESTMODEL_VERTEX_LOCATION")),
-    "azure-openai": ("Azure OpenAI", ()),
+    "azure-openai": ("Azure OpenAI", ("AZURE_SUBSCRIPTION_ID", "TESTMODEL_AZURE_RESOURCE_GROUP",
+                                     "TESTMODEL_AZURE_ACCOUNT")),
 }
+
+
+def _azure_identity():
+    """Detect declared credentials only. A successful probe establishes actual access."""
+    selected = os.environ.get("AZURE_TOKEN_CREDENTIALS", "").strip().lower()
+    client_tenant = all(os.environ.get(n) for n in ("AZURE_TENANT_ID", "AZURE_CLIENT_ID"))
+    if selected in ("", "prod", "environmentcredential") and client_tenant and (
+        os.environ.get("AZURE_CLIENT_SECRET") or os.environ.get("AZURE_CLIENT_CERTIFICATE_PATH")
+    ):
+        return "environment"
+    if selected in ("", "prod", "workloadidentitycredential") and client_tenant and (
+        os.environ.get("AZURE_FEDERATED_TOKEN_FILE")
+    ):
+        return "workload_identity"
+    if selected == "managedidentitycredential" or (
+        selected in ("", "prod") and os.environ.get("IDENTITY_ENDPOINT")
+    ):
+        return "managed_identity"
+    if selected == "azureclicredential" and shutil.which("az"):
+        return "cli"
+    return None
+
+
+def _azure_scope():
+    subscription, group, account = (os.environ.get(n, "") for n in SOURCES["azure-openai"][1])
+    if (not re.fullmatch(r"[\da-fA-F]{8}(?:-[\da-fA-F]{4}){3}-[\da-fA-F]{12}", subscription)
+            or not re.fullmatch(r"[\w.()\-]{1,90}", group) or group.endswith(".")
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,62}[A-Za-z0-9]", account)):
+        return None
+    return subscription, group, account
+
+
+def _configured(source):
+    if source == "azure-openai":
+        return bool(_azure_scope() and _azure_identity())
+    return all(os.environ.get(n) for n in SOURCES[source][1])
 
 
 def providers():
     """Return server-side configuration presence only, without network access."""
     return [{"id": key, "name": name,
-             "configured": bool(names) and all(bool(os.environ.get(n)) for n in names)}
-            for key, (name, names) in SOURCES.items()]
+             "configured": _configured(key)} for key, (name, _) in SOURCES.items()]
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -49,9 +86,9 @@ def _read_json(url, headers):
     return json.loads(data)
 
 
-def compatible_base_url():
+def compatible_base_url(url=None):
     """Return the approved server-configured base URL without a trailing slash."""
-    parsed = urlsplit(os.environ["TESTMODEL_OPENAI_BASE_URL"])
+    parsed = urlsplit(os.environ["TESTMODEL_OPENAI_BASE_URL"] if url is None else url)
     if (not parsed.hostname or parsed.username is not None or parsed.password is not None
             or parsed.query or parsed.fragment or parsed.scheme not in ("http", "https")):
         raise ValueError("invalid endpoint")
@@ -71,6 +108,44 @@ def _ids(rows, field):
             raise ValueError("invalid model identifier")
         ids.append(value)
     return ids
+
+
+def _azure_deployments():
+    from azure.core.pipeline.policies import BearerTokenCredentialPolicy, SansIOHTTPPolicy
+    from azure.identity import AzureAuthorityHosts, DefaultAzureCredential
+    from azure.mgmt.cognitiveservices import CognitiveServicesManagementClient
+
+    subscription, group, account = _azure_scope()
+    arm = "https://management.azure.com"
+    path = (f"/subscriptions/{subscription}/resourceGroups/{group}/providers/"
+            f"Microsoft.CognitiveServices/accounts/{account}/deployments")
+
+    class AccountReadOnly(SansIOHTTPPolicy):
+        def __init__(self):
+            self.seen = set()
+
+        def on_request(self, request):
+            http = request.http_request
+            url = urlsplit(http.url)
+            if (http.method != "GET" or url.scheme != "https" or url.netloc != "management.azure.com"
+                    or unquote(url.path) != path or url.fragment):
+                raise ValueError("Unexpected ARM deployment catalog destination")
+            if http.url in self.seen or len(self.seen) >= 100:
+                raise ValueError("Invalid ARM pagination")
+            self.seen.add(http.url)
+
+    selected = _azure_identity()
+    sources = ("environment", "workload_identity", "managed_identity", "cli", "developer_cli",
+               "powershell", "shared_token_cache", "visual_studio_code", "interactive_browser", "broker")
+    exclusions = {f"exclude_{source}_credential": source != selected for source in sources}
+    with DefaultAzureCredential(authority=AzureAuthorityHosts.AZURE_PUBLIC_CLOUD, **exclusions) as cred:
+        # The default ARM pipeline can register an unregistered resource provider. A
+        # minimal read-only pipeline also validates pagination before attaching a token.
+        policies = [AccountReadOnly(), BearerTokenCredentialPolicy(cred, arm + "/.default")]
+        with CognitiveServicesManagementClient(cred, subscription, base_url=arm, policies=policies,
+                                               connection_timeout=6, read_timeout=8) as client:
+            items = islice(client.deployments.list(group, account), 100)
+            return _ids([{"name": item.name} for item in items], "name")
 
 
 def _catalog(source):
@@ -119,6 +194,8 @@ def _catalog(source):
                           http_options={"timeout": 8000}) as client:
             models = _ids([{"name": m.name} for m in islice(
                 client.models.list(config={"page_size": 100, "query_base": True}), 100)], "name")
+    elif source == "azure-openai":
+        models = _azure_deployments()
     else:
         raise ValueError("unknown provider")
     return models, training
@@ -130,21 +207,22 @@ def probe(provider_id: str) -> dict:
               "training": "unknown", "detail": "", "checked_at": datetime.now(timezone.utc).isoformat()}
     if provider_id not in SOURCES:
         result.update(status="unsupported", detail="未知的服務代號。")
-    elif provider_id == "azure-openai":
-        result.update(status="unsupported", detail="Azure 原生部署目錄待接入 ARM 與 Microsoft Entra 身分。")
-    elif not all(os.environ.get(n) for n in SOURCES[provider_id][1]):
+    elif not _configured(provider_id):
         result["detail"] = "服務端尚未設定所需的連線或憑證。"
     else:
         try:
             ids, training = _catalog(provider_id)
             # A misconfigured service might echo its key in an ID. Never render it.
             secrets = [os.environ[n] for n in (
-                "TINKER_API_KEY", "FIREWORKS_API_KEY", "HF_TOKEN", "TESTMODEL_OPENAI_API_KEY")
+                "TINKER_API_KEY", "FIREWORKS_API_KEY", "HF_TOKEN", "TESTMODEL_OPENAI_API_KEY",
+                "AZURE_CLIENT_SECRET", "AZURE_CLIENT_CERTIFICATE_PASSWORD")
                 if os.environ.get(n)]
             if any(secret in model for secret in secrets for model in ids):
                 raise ValueError("unsafe model id")
             result.update(status="verified", models=ids[:100], training=training,
-                          detail="目錄讀取成功，最多列出 100 項。實際推理與訓練需要各自驗收。")
+                          detail=("ARM 讀取部署清單成功，最多列出 100 個部署名稱。推理與訓練待另驗。"
+                                  if provider_id == "azure-openai" else
+                                  "目錄讀取成功，最多列出 100 項。實際推理與訓練需要各自驗收。"))
         except HTTPError as error:
             result.update(status="error", detail=f"目錄請求收到 HTTP {error.code}。")
         except ImportError:

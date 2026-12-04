@@ -22,5 +22,12 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+      - name: Install SDKs used by the local test endpoints
+        run: |
+          python3 -m venv "$RUNNER_TEMP/testmodel-ci"
+          "$RUNNER_TEMP/testmodel-ci/bin/pip" install --disable-pip-version-check -r ci/sdk-requirements.txt
+          echo "$RUNNER_TEMP/testmodel-ci/bin" >> "$GITHUB_PATH"
       - name: Run offline regression tests
-        run: bash ci/offline-checks.sh
+        run: |
+          bash ci/offline-checks.sh
+          python3 -m unittest -v admin.test_inference

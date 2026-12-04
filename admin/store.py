@@ -308,6 +308,13 @@ class Store:
             reason = _block_reason(db, now[:7], amount)
             return {**spec, **route, "can_reserve": reason is None, "reason": reason}
 
+    def get_request(self, *, request_id):
+        """Read an existing entry without needing an available provider or an unexpired quote."""
+        with self._db() as db:
+            row = db.execute("SELECT * FROM reservations WHERE request_id=?",
+                             (_text(request_id, "request_id"),)).fetchone()
+            return _record(row, include_response=True) if row is not None else None
+
     def reserve(self, *, request_id, **request):
         request_id = _text(request_id, "request_id")
         spec = _request_spec(**request)

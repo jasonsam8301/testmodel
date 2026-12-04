@@ -69,6 +69,7 @@ class InferenceTests(unittest.TestCase):
         env = patch.dict(os.environ, {"TESTMODEL_OPENAI_BASE_URL": url, "TESTMODEL_OPENAI_MODEL": "base",
                                      "TESTMODEL_OPENAI_REVISION": "r1", "TESTMODEL_OPENAI_API_KEY": "",
                                      "TESTMODEL_OPENAI_SERVED_MODEL": "", "TESTMODEL_OPENAI_CONTEXT_TOKENS": "1024",
+                                     "TESTMODEL_ENDPOINTS_FILE": "",
                                      "OPENAI_CUSTOM_HEADERS": "X-Unrelated: fixture-only"})
         env.start()
         self.addCleanup(env.stop)
@@ -132,6 +133,49 @@ class InferenceTests(unittest.TestCase):
                     self.call(mode, mode)
                 self.assertEqual(self.call(mode, mode)["status"], "dispatched")
                 self.assertEqual(self.http.paths[before:], ["/v1/chat/completions"])
+
+    def test_auto_routes_by_price_and_quality_to_real_distinct_loopback_servers(self):
+        second = ThreadingHTTPServer(("127.0.0.1", 0), Fixture)
+        second.paths, second.headers_seen = [], []
+        second.release, second.received = threading.Event(), threading.Event()
+        second.release.set()
+        threading.Thread(target=second.serve_forever, daemon=True).start()
+        self.addCleanup(second.server_close)
+        self.addCleanup(second.shutdown)
+        second_url = f"http://127.0.0.1:{second.server_port}/v1"
+        directory = self.store.path.parent / "routes.json"
+        extra = {"service_id": "quality-route", "model": "base", "revision": "r1",
+                 "context_tokens": 1024, "base_url": second_url, "api_key_env": "LOCAL_FIXTURE_KEY"}
+        directory.write_text(json.dumps([extra]))
+        base = self.service | {"suite_id": "coding-v1", "success_pct": 25}
+        self.store.upsert_service(**base)
+        self.store.upsert_service(**(base | {"id": "quality-route", "endpoint": second_url,
+                                              "success_pct": 99, "price_in_usd": "0.20"}))
+        # Cheaper declarations in the UI alone do not grant network dispatch.
+        self.store.upsert_service(**(base | {"id": "unregistered", "endpoint": "https://unknown.invalid/v1",
+                                              "success_pct": 100, "price_in_usd": 0, "price_out_usd": 0}))
+        with patch.dict(os.environ, {"TESTMODEL_ENDPOINTS_FILE": str(directory),
+                                     "TESTMODEL_OPENAI_API_KEY": "first-test-key",
+                                     "LOCAL_FIXTURE_KEY": "second-test-key"}):
+            self.assertEqual(self.call()["service_id"], "openai-compatible")
+            self.assertEqual((len(self.http.paths), len(second.paths)), (1, 0))
+            with self.assertRaisesRegex(ValueError, "共同評測"):
+                infer_once(self.store, request_id="no-suite", prompt="sample", min_success_pct=90)
+            for request_id, kwargs in (("by-quality", {"min_success_pct": 90}),
+                                       ("by-cost-per-success", {"optimization": "success_cost"})):
+                args = dict(request_id=request_id, prompt="sample", max_output_tokens=8,
+                            suite_id="coding-v1", model="base", revision="r1", **kwargs)
+                selected = infer_once(self.store, **args)
+                self.assertEqual(selected["service_id"], "quality-route")
+                self.assertEqual(selected["status"], "settled")
+                self.assertEqual(infer_once(self.store, **args)["response"], selected["response"])
+            self.assertEqual((len(self.http.paths), len(second.paths)), (1, 2))
+            self.assertEqual(self.http.headers_seen[0]["Authorization"], "Bearer first-test-key")
+            self.assertTrue(all(h["Authorization"] == "Bearer second-test-key" for h in second.headers_seen))
+            # Removing a route cannot trigger a duplicate billable call for an already completed ID.
+            directory.write_text("[]")
+            self.assertEqual(infer_once(self.store, **args)["service_id"], "quality-route")
+            self.assertEqual(len(second.paths), 2)
 
     def test_budget_and_provider_policy_before_dispatch(self):
         self.store.set_policy(per_request_usd="0.000001", monthly_usd="1", stopped=False)
