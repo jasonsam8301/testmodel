@@ -62,6 +62,17 @@ def positive(value):
     return type(value) in (float, int) and math.isfinite(value) and value > 0
 
 
+def amount(value, decimal_places):
+    require(isinstance(value, str) and 0 < len(value) <= 64, "採樣價格格式錯誤")
+    try:
+        parsed = Decimal(value)
+        require(parsed.is_finite() and 0 < parsed <= 1_000_000
+                and parsed.as_tuple().exponent >= -decimal_places, "採樣價格或上限無效")
+        return Fraction(parsed)
+    except InvalidOperation as error:
+        raise ValueError("採樣價格格式錯誤") from error
+
+
 def native_sampler(start, row):
     require(start["endpoint"] == TINKER_URL and start["model"] == TINKER_MODEL, "Tinker 端點或型號不符")
     require(row["record"] == "sampler" and row["base_model"] in (BASE_MODEL, TINKER_MODEL)
@@ -71,15 +82,12 @@ def native_sampler(start, row):
     require(all(type(start[k]) is int and start[k] > 0 for k in
                 ("planned", "max_input_tokens", "max_tokens", "max_calls"))
             and start["planned"] <= start["max_calls"], "採樣批次上限不符")
-    try:
-        prices = [Decimal(start[k]) for k in ("input_usd_per_million", "output_usd_per_million", "budget_usd")]
-        require(all(p.is_finite() and p > 0 and p <= 1_000_000 and p.as_tuple().exponent >= -12
-                    for p in prices), "採樣價格或上限無效")
-        in_price, out_price, cap = map(Fraction, prices)
-    except InvalidOperation as error:
-        raise ValueError("採樣價格格式錯誤") from error
+    in_price, out_price, cap = (amount(start[k], 12)
+                                for k in ("input_usd_per_million", "output_usd_per_million", "budget_usd"))
     upper = start["planned"] * (start["max_input_tokens"] * in_price + start["max_tokens"] * out_price)
     require(upper <= cap * 1_000_000, "原生採樣紀錄的最壞估價超額")
+    require(amount(start["worst_case_estimate_usd"], 18) == upper / 1_000_000,
+            "原生採樣全批估價不符")
     return row["sampler_id"]
 
 
@@ -92,6 +100,9 @@ def native_sequence(record, start, sampler_id):
     require(type(record["input_tokens"]) is int and 0 < record["input_tokens"] <= start["max_input_tokens"]
             and type(record["output_tokens"]) is int and 0 < record["output_tokens"] <= start["max_tokens"],
             "原生輸入／輸出 token 缺失或超額")
+    estimate = (record["input_tokens"] * Fraction(start["input_usd_per_million"])
+                + record["output_tokens"] * Fraction(start["output_usd_per_million"])) / 1_000_000
+    require(amount(record["estimated_usd"], 18) == estimate, "逐題估價與原生用量不符")
     require(all(re.fullmatch(r"[0-9a-f]{64}", record[k]) for k in ("input_ids_sha256", "output_ids_sha256")),
             "原生 token 向量雜湊無效")
     require(isinstance(record["sequence_id"], str) and record["sequence_id"].strip(), "缺少原生 sequence_id")

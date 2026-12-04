@@ -143,6 +143,8 @@ class NativeSmoke(unittest.TestCase):
         for idx, field, value in [(0, "endpoint", "https://other.invalid"), (1, "model_path", "other"),
                                   (1, "base_model", "wrong"), (2, "sequence_id", " "), (2, "sampler_id", "other"),
                                   (2, "response_id", "pretend-http"), (2, "vendor_charge_usd", 0),
+                                  (2, "estimated_usd", "1/0"), (2, "estimated_usd", "1e-999999999999999999"),
+                                  (0, "worst_case_estimate_usd", "Infinity"),
                                   (2, "content", ""), (2, "input_tokens", 11), (2, "output_tokens", 0),
                                   (2, "passed", False), (2, "parse_termination", "malformed"),
                                   (2, "content", '{"value":3,"expected":0}')]:

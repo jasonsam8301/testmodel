@@ -40,6 +40,12 @@ def token_hash(tokens):
     return hashlib.sha256(raw).hexdigest()
 
 
+def estimate(args, input_tokens, output_tokens):
+    """Decimal USD at the supplied rates; only used after the exact budget check."""
+    return str((args.input_usd_per_million * input_tokens
+                + args.output_usd_per_million * output_tokens) / Decimal(1_000_000))
+
+
 def positive_price(value):
     try:
         amount = Decimal(value)
@@ -100,6 +106,8 @@ def execute(args, tasks, digest, output, setup=sdk_setup):
     emit("start", protocol=PROTOCOL, endpoint=API_URL, model=MODEL, planned=len(tasks),
          tasks_sha256=digest, max_tokens=args.max_output_tokens, max_input_tokens=args.max_input_tokens,
          max_calls=args.max_calls, budget_usd=str(args.budget_usd),
+         worst_case_estimate_usd=estimate(args, len(tasks) * args.max_input_tokens,
+                                          len(tasks) * args.max_output_tokens),
          input_usd_per_million=str(args.input_usd_per_million),
          output_usd_per_million=str(args.output_usd_per_million), temperature=0)
     current = None
@@ -130,7 +138,7 @@ def execute(args, tasks, digest, output, setup=sdk_setup):
             seq_id = sequence.sequence_id
             tokens = sequence.tokens
             receipt.update(sequence_id=seq_id, output_tokens=len(tokens), output_ids_sha256=token_hash(tokens),
-                           stop_reason=sequence.stop_reason)
+                           stop_reason=sequence.stop_reason, estimated_usd=estimate(args, n_input, len(tokens)))
             if not isinstance(seq_id, str) or not seq_id.strip() or seq_id in seen:
                 raise ValueError("Missing or reused native sequence id")
             if len(tokens) > args.max_output_tokens or sequence.stop_reason not in ("length", "stop"):
@@ -187,7 +195,7 @@ def main(argv=None, setup=sdk_setup):
                           + args.max_output_tokens * Fraction(args.output_usd_per_million)) / 1_000_000
     if upper > Fraction(args.budget_usd):
         parser.error("Worst-case charge at supplied rates exceeds the authorized batch ceiling")
-    if not os.getenv("TINKER_API_KEY"):
+    if not os.getenv("TINKER_API_KEY", "").strip():
         parser.error("TINKER_API_KEY missing; no requests dispatched")
     try:
         with open(args.output, "x", encoding="utf-8",
