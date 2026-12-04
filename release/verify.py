@@ -92,7 +92,7 @@ def native_sampler(start, row):
     return row["sampler_id"]
 
 
-def native_sequence(record, start, sampler_id):
+def validate_native_sequence(record, start, sampler_id):
     require(record["model"] == TINKER_MODEL and record["sampler_id"] == sampler_id, "逐題來源與採樣器不符")
     require(record["complete"] is True and record["parse_termination"] in ("stop_sequence", "eos")
             and record["stop_reason"] == "stop", "原生回應截斷或未能解析完整答案")
@@ -106,11 +106,23 @@ def native_sequence(record, start, sampler_id):
     require(amount(record["estimated_usd"], 18) == estimate, "逐題估價與原生用量不符")
     require(all(re.fullmatch(r"[0-9a-f]{64}", record[k]) for k in ("input_ids_sha256", "output_ids_sha256")),
             "原生 token 向量雜湊無效")
-    require(isinstance(record["sequence_id"], str) and record["sequence_id"].strip(), "缺少原生 sequence_id")
-    return record["sequence_id"]
 
 
-def generation(bundle, key, expected_model):
+def upstream_id(record, protocol):
+    # OpenAI-compatible services share one namespace for replay detection,
+    # regardless of endpoint. Tinker native sequences have a separate namespace.
+    if protocol == TINKER_PROTOCOL:
+        require("response_id" not in record, "原生序列混入 HTTP 回應 ID")
+        field = "sequence_id"
+    else:
+        require(protocol is None, "未知的推理紀錄協定")
+        field = "response_id"
+    value = record.get(field)
+    require(isinstance(value, str) and value.strip(), f"缺少有效的供應商 {field}")
+    return field, value.strip()
+
+
+def generation(bundle, key, expected_model, previous_ids=()):
     allowed_ids = {expected_model}
     if expected_model == BASE_MODEL:
         allowed_ids.add(BASE_MODEL + ":peft:262144")
@@ -131,18 +143,18 @@ def generation(bundle, key, expected_model):
     require(len(trials) == len(tasks) == start["planned"] == summary["total"], "題數不一致")
     require(len({t["id"] for t in tasks}) == len(tasks), "題目 ID 重複")
     passed_count = 0
-    request_ids = set()
+    request_ids = set(previous_ids)
     for record, task in zip(trials, tasks, strict=True):
         require(record["record"] == "task" and record["id"] == task["id"], "題目識別不符")
         if native:
-            identifier = native_sequence(record, start, sampler_id)
+            validate_native_sequence(record, start, sampler_id)
         else:
             require(record["model"] == start["model"] and record["response_model"] in allowed_ids,
                     "缺少指定模型的回應識別")
-            identifier = record["response_id"]
             require(record["http_status"] == 200 and positive(record["usage"]["total_tokens"]),
                     "缺少成功請求或用量")
-        require(identifier and identifier not in request_ids, "缺失或重複回應 ID")
+        identifier = upstream_id(record, start.get("protocol"))
+        require(identifier not in request_ids, "重複使用供應商回應 ID")
         request_ids.add(identifier)
         require(isinstance(record["content"], str) and record["content"].strip(), "缺少原始模型輸出")
         try:
@@ -223,7 +235,14 @@ def reload_model(bundle):
     reload_rows = bundle.rows("reload_inference")
     require({r["run_id"] for r in base_rows}.isdisjoint(r["run_id"] for r in reload_rows),
             "重複使用基礎模型的回應")
-    return generation(bundle, "reload_inference", model)
+    start = base_rows[0]
+    require(start["record"] == "start", "缺少基礎推理紀錄開頭")
+    if "protocol" in start:
+        require(start["protocol"] == TINKER_PROTOCOL, "未知的基礎推理紀錄協定")
+        native_sampler(start, base_rows[1])
+    base_ids = [upstream_id(row, start.get("protocol")) for row in base_rows if row["record"] == "task"]
+    require(len(set(base_ids)) == len(base_ids), "重複使用供應商回應 ID")
+    return generation(bundle, "reload_inference", model, previous_ids=base_ids)
 
 
 def changed_text_files(patch):

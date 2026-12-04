@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from verify import BASE_MODEL, TARGET, Bundle, adapter, agent_patch, comparison, generation, review
+from verify import BASE_MODEL, DEPLOYMENT_ID, TARGET, Bundle, adapter, agent_patch, comparison, generation, reload_model, review
 
 
 class EvidenceTests(unittest.TestCase):
@@ -80,6 +80,40 @@ class EvidenceTests(unittest.TestCase):
         self.manifest["artifacts"]["file"] = {"path": "../outside", "sha256": ""}
         with self.assertRaisesRegex(ValueError, "超出"):
             self.bundle.file("file")
+
+    def test_reload_requires_new_provider_response_even_across_endpoints(self):
+        self.add_file("adapter_weights", "fixture-weights")
+        common = {"checkpoint_id": "checkpoint-7", "base_revision": "revision-3",
+                  "adapter_sha256": self.manifest["artifacts"]["adapter_weights"]["sha256"]}
+        self.add_file("training_receipt", common)
+        self.add_file("reload_receipt", dict(common, served_model=DEPLOYMENT_ID))
+        self.add_file("smoke_tasks", [{"id": "port", "answer_kind": "port"}])
+        task_hash = self.manifest["artifacts"]["smoke_tasks"]["sha256"]
+
+        def inference(key, model, identifier):
+            rows = [{"record": "start", "model": model, "tasks_sha256": task_hash, "planned": 1,
+                     "endpoint": f"https://{key}.invalid"},
+                    {"record": "task", "id": "port", "model": model, "response_model": model,
+                     "response_id": identifier, "http_status": 200, "usage": {"total_tokens": 9},
+                     "content": '{"value":0,"expected":0}', "status": "passed"},
+                    {"record": "summary", "total": 1, "passed": 1, "failed": 0, "errors": 0}]
+            self.add_file(key, [dict(row, run_id=f"local-{key}") for row in rows], jsonl=True)
+
+        inference("base_inference", BASE_MODEL, "resp-first")
+        inference("reload_inference", DEPLOYMENT_ID, "resp-first")
+        self.assertIn("1/1", generation(self.bundle, "base_inference", BASE_MODEL))
+        self.assertIn("1/1", generation(self.bundle, "reload_inference", DEPLOYMENT_ID))
+        with self.assertRaisesRegex(ValueError, "重複使用供應商回應 ID"):
+            reload_model(self.bundle)
+        inference("reload_inference", DEPLOYMENT_ID, "resp-second")
+        self.assertIn("1/1", reload_model(self.bundle))
+        for key, model in (("base_inference", BASE_MODEL), ("reload_inference", DEPLOYMENT_ID)):
+            for invalid in ("", " ", None, 123):
+                with self.subTest(key=key, invalid=invalid):
+                    inference(key, model, invalid)
+                    with self.assertRaisesRegex(ValueError, "response_id"):
+                        reload_model(self.bundle)
+            inference(key, model, f"valid-{key}")
 
     def test_agent_requires_two_changed_text_files_and_clean_test_log(self):
         trial = {"task_name": "private-case", "task_checksum": "a" * 64,
